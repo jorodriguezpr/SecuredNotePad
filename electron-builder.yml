@@ -1,0 +1,59 @@
+# SecuredNotePad - Encrypted Notepad++-style text editor for Windows
+# Copyright 2026 Jose Rodriguez
+#
+# Developer: Jose Rodriguez <jrpcone@gmail.com>
+# GitHub:    https://github.com/jorodriguezpr
+# Site:      https://microrepair.net
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+appId: com.securednotepad.app
+productName: SecuredNotePad
+copyright: Copyright © 2026 Jose Rodriguez
+directories:
+  output: release
+  buildResources: assets
+files:
+  - out/**
+  - package.json
+  - THIRD_PARTY_NOTICES.md
+  - LICENSE
+  - NOTICE
+  - node_modules/**
+asar: true
+asarUnpack:
+  - "**/node_modules/argon2/**"
+npmRebuild: false
+compression: normal
+removePackageScripts: true
+win:
+  icon: assets/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SecuredNotePad
+portable:
+  artifactName: ${productName}-${version}-portable-${arch}.${ext}
+forceCodeSigning: false
