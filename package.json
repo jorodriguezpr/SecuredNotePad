@@ -1,6 +1,6 @@
 {
   "name": "securednotepad",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Encrypted cross-platform secured notepad",
   "main": "./out/main/index.js",
   "scripts": {

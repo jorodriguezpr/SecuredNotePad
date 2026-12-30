@@ -2155,7 +2155,7 @@ SOFTWARE.
 
 ```
 
-## securednotepad@0.3.0
+## securednotepad@0.3.1
 
 - License: Apache-2.0
 
