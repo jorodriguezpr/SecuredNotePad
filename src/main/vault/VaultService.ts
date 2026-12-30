@@ -49,6 +49,9 @@ export function recentFileKey(path: string): string {
 
 export class VaultService {
   private metadata: VaultPayload | null = null;
+  // Changes to the vault run one at a time: each one reads the index after the previous one has
+  // written it, so two saves at the same moment (autosave + New, Save All) cannot undo each other.
+  private changes: Promise<unknown> = Promise.resolve();
 
   public constructor(
     private readonly vaultDirectory: string,
@@ -148,8 +151,18 @@ export class VaultService {
   }
 
   public async setRecovery(recovery: RecoveryInfo | undefined): Promise<void> {
-    const { recovery: _previous, ...rest } = this.requireMetadata();
-    await this.persistMetadata(recovery ? { ...rest, recovery } : rest);
+    await this.exclusive(async () => {
+      const { recovery: _previous, ...rest } = this.requireMetadata();
+      await this.persistMetadata(recovery ? { ...rest, recovery } : rest);
+    });
+  }
+
+  // Runs a change to the vault after the changes already waiting, never alongside them.
+  // A task must not call another public method that changes the vault (it would wait for itself).
+  public exclusive<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.changes.then(task, task);
+    this.changes = run.catch(() => undefined);
+    return run;
   }
 
   public indexSnapshot(): VaultPayload {
@@ -172,7 +185,11 @@ export class VaultService {
   }
 
   public async createNote(input: CreateNoteInput): Promise<NoteDocument> {
-    const metadata = this.requireMetadata();
+    return this.exclusive(() => this.createNoteNow(input));
+  }
+
+  private async createNoteNow(input: CreateNoteInput): Promise<NoteDocument> {
+    this.requireMetadata();
     const timestamp = new Date().toISOString();
     const noteId = randomUUID();
     const payload: NotePayload = {
@@ -194,6 +211,7 @@ export class VaultService {
       this.noteFilePath(noteId),
       VaultFile.serialize(this.keyManager.seal(payload, this.noteContext(noteId))),
     );
+    const metadata = this.requireMetadata();
     await this.persistMetadata({
       ...metadata,
       notes: [...metadata.notes, this.toSummary(payload)],
@@ -203,7 +221,10 @@ export class VaultService {
   }
 
   public async saveNote(input: SaveNoteInput): Promise<NoteSummary> {
-    const metadata = this.requireMetadata();
+    return this.exclusive(() => this.saveNoteNow(input));
+  }
+
+  private async saveNoteNow(input: SaveNoteInput): Promise<NoteSummary> {
     const existing = await this.readNotePayload(input.noteId);
     const payload: NotePayload = {
       ...existing,
@@ -222,6 +243,7 @@ export class VaultService {
       this.noteFilePath(input.noteId),
       VaultFile.serialize(this.keyManager.seal(payload, this.noteContext(input.noteId))),
     );
+    const metadata = this.requireMetadata();
     await this.persistMetadata({
       ...metadata,
       notes: metadata.notes.map((note) => note.noteId === input.noteId ? this.toSummary(payload) : note),
@@ -242,20 +264,26 @@ export class VaultService {
 
   // Put a file at the top of Recent Files (at most 10; the same path once, compared without case on Windows).
   public async addRecentFile(path: string, noteId: string): Promise<void> {
-    const metadata = this.requireMetadata();
-    const key = recentFileKey(path);
-    const recentFiles = [{ path, noteId }, ...metadata.recentFiles.filter((entry) => recentFileKey(entry.path) !== key)].slice(0, 10);
-    await this.persistMetadata({ ...metadata, recentFiles });
+    await this.exclusive(async () => {
+      const metadata = this.requireMetadata();
+      const key = recentFileKey(path);
+      const recentFiles = [{ path, noteId }, ...metadata.recentFiles.filter((entry) => recentFileKey(entry.path) !== key)].slice(0, 10);
+      await this.persistMetadata({ ...metadata, recentFiles });
+    });
   }
 
   public async removeRecentFile(path: string): Promise<void> {
-    const metadata = this.requireMetadata();
-    const key = recentFileKey(path);
-    await this.persistMetadata({ ...metadata, recentFiles: metadata.recentFiles.filter((entry) => recentFileKey(entry.path) !== key) });
+    await this.exclusive(async () => {
+      const metadata = this.requireMetadata();
+      const key = recentFileKey(path);
+      await this.persistMetadata({ ...metadata, recentFiles: metadata.recentFiles.filter((entry) => recentFileKey(entry.path) !== key) });
+    });
   }
 
   public async clearRecentFiles(): Promise<void> {
-    await this.persistMetadata({ ...this.requireMetadata(), recentFiles: [] });
+    await this.exclusive(async () => {
+      await this.persistMetadata({ ...this.requireMetadata(), recentFiles: [] });
+    });
   }
 
   public hasNote(noteId: string): boolean {
@@ -270,13 +298,15 @@ export class VaultService {
 
   // Link a note to an ordinary file (Save As), or record that its warning was accepted.
   public async setPlainFile(noteId: string, plainFile: PlainFileInfo): Promise<void> {
-    const existing = await this.readNotePayload(noteId);
-    const payload: NotePayload = { ...existing, plainFile: { ...plainFile } };
-    notePayloadSchema.parse(payload);
-    await this.writer.writeAtomic(
-      this.noteFilePath(noteId),
-      VaultFile.serialize(this.keyManager.seal(payload, this.noteContext(noteId))),
-    );
+    await this.exclusive(async () => {
+      const existing = await this.readNotePayload(noteId);
+      const payload: NotePayload = { ...existing, plainFile: { ...plainFile } };
+      notePayloadSchema.parse(payload);
+      await this.writer.writeAtomic(
+        this.noteFilePath(noteId),
+        VaultFile.serialize(this.keyManager.seal(payload, this.noteContext(noteId))),
+      );
+    });
   }
 
   // Read a note without changing the recent-notes list (used for Save As).
@@ -341,13 +371,15 @@ export class VaultService {
   }
 
   private async markRecent(noteId: string): Promise<void> {
-    const metadata = this.requireMetadata();
-    if (metadata.recentNoteIds[0] === noteId) {
-      return;
-    }
-    await this.persistMetadata({
-      ...metadata,
-      recentNoteIds: [noteId, ...metadata.recentNoteIds.filter((id) => id !== noteId)].slice(0, 10),
+    await this.exclusive(async () => {
+      const metadata = this.requireMetadata();
+      if (metadata.recentNoteIds[0] === noteId) {
+        return;
+      }
+      await this.persistMetadata({
+        ...metadata,
+        recentNoteIds: [noteId, ...metadata.recentNoteIds.filter((id) => id !== noteId)].slice(0, 10),
+      });
     });
   }
 
@@ -355,7 +387,9 @@ export class VaultService {
     vaultPayloadSchema.parse(metadata);
     const file = this.keyManager.seal(metadata, this.vaultContext());
     await this.writer.writeAtomic(this.vaultFilePath, VaultFile.serialize(file));
-    this.metadata = metadata;
+    if (this.keyManager.unlocked) {
+      this.metadata = metadata;
+    }
   }
 
   private requireMetadata(): VaultPayload {

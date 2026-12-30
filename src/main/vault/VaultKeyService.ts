@@ -207,6 +207,11 @@ export class VaultKeyService {
   // Write the whole vault again under a new vault key into a separate folder, then swap the folders.
   // Each file is decrypted with the current key, so a damaged note stops the change before anything moves.
   private async reencrypt(password: string, recoveryChange: RecoveryChange): Promise<KeyChangeResult> {
+    // Saves wait while the vault is copied and swapped, so none is written into the old folder.
+    return this.vault.exclusive(() => this.reencryptNow(password, recoveryChange));
+  }
+
+  private async reencryptNow(password: string, recoveryChange: RecoveryChange): Promise<KeyChangeResult> {
     const directory = this.vault.directory;
     const staging = stagingPath(directory);
     const previous = previousPath(directory);

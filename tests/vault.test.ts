@@ -45,6 +45,39 @@ describe('VaultService', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('keeps every change when saves, new notes and recent files happen at the same time', async () => {
+    const first = await vault.createNote({ title: 'First', body: 'one' });
+    const second = await vault.createNote({ title: 'Second', body: 'two' });
+    const third = await vault.createNote({ title: 'Third', body: 'three' });
+
+    await Promise.all([
+      vault.saveNote({ noteId: first.noteId, title: 'Meeting notes', body: 'one changed' }),
+      vault.saveNote({ noteId: second.noteId, title: 'Server accounts', body: 'two changed' }),
+      vault.createNote({ title: 'New while saving', body: 'four' }),
+      vault.saveNote({ noteId: third.noteId, title: 'Shopping list', body: 'three changed' }),
+      vault.addRecentFile('C:\\Files\\deploy.ps1', third.noteId),
+      vault.openNote(second.noteId),
+      vault.createNote({ title: 'Another new note', body: 'five' }),
+    ]);
+
+    const expected = ['Another new note', 'Meeting notes', 'New while saving', 'Server accounts', 'Shopping list'];
+    expect(vault.listNotes().map((note) => note.title).sort()).toEqual(expected);
+    expect(vault.listRecentFiles().map((entry) => entry.path)).toEqual(['C:\\Files\\deploy.ps1']);
+
+    // The index on disk holds the same changes.
+    vault.lock();
+    await vault.unlock(password);
+    expect(vault.listNotes().map((note) => note.title).sort()).toEqual(expected);
+    expect(vault.listRecentFiles()).toHaveLength(1);
+    expect((await vault.openNote(third.noteId)).body).toBe('three changed');
+  });
+
+  it('runs the next change after one that failed', async () => {
+    await expect(vault.saveNote({ noteId: '00000000-0000-4000-8000-000000000000', title: 'Missing', body: '' })).rejects.toThrow();
+    const created = await vault.createNote({ title: 'After a failure', body: 'ok' });
+    expect(vault.listNotes().map((note) => note.noteId)).toContain(created.noteId);
+  });
+
   it('creates, saves, locks, unlocks and reopens an encrypted note', async () => {
     const created = await vault.createNote({ title: 'Private design', body: 'Initial secret' });
     await vault.saveNote({ noteId: created.noteId, title: 'Private design v2', body: 'Updated secret' });
